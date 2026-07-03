@@ -760,7 +760,9 @@ export default function App() {
 
     const clearSession = clearStoredAuthState();
     const providerLogout = logoutUrl
-      ? WebBrowser.openAuthSessionAsync(logoutUrl, redirectUri)
+      ? WebBrowser.openAuthSessionAsync(logoutUrl, redirectUri, {
+          preferEphemeralSession: true,
+        })
       : null;
 
     await clearSession;
