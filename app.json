@@ -2,6 +2,7 @@
   "expo": {
     "name": "auth-demo",
     "slug": "auth-demo",
+    "scheme": "authdemo",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
