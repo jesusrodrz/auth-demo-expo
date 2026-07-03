@@ -23,6 +23,7 @@ const DEFAULT_SCOPES = "openid profile email offline_access";
 const DEFAULT_WEB_REDIRECT_URI = "http://localhost:5173/";
 const REDIRECT_SCHEME = "authdemo";
 const REDIRECT_PATH = "callback";
+const USE_EPHEMERAL_AUTH_SESSION = true;
 
 type StoredAuthState = {
   token: AuthSession.TokenResponseConfig;
@@ -604,7 +605,7 @@ export default function App() {
 
     try {
       await promptAsync({
-        preferEphemeralSession: true,
+        preferEphemeralSession: USE_EPHEMERAL_AUTH_SESSION,
       });
     } catch (nextError) {
       setError(`Could not start sign in: ${getErrorMessage(nextError)}`);
@@ -761,7 +762,7 @@ export default function App() {
     const clearSession = clearStoredAuthState();
     const providerLogout = logoutUrl
       ? WebBrowser.openAuthSessionAsync(logoutUrl, redirectUri, {
-          preferEphemeralSession: true,
+          preferEphemeralSession: USE_EPHEMERAL_AUTH_SESSION,
         })
       : null;
 

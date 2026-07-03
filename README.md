@@ -64,3 +64,12 @@ authdemo://callback
 ```
 
 For native redirect testing, use a development build rather than Expo Go because OAuth/OIDC redirects require a custom app scheme.
+
+### iOS prompt mode
+
+The demo auth flow is controlled by `USE_EPHEMERAL_AUTH_SESSION` in `App.tsx`.
+
+- `true`: No prompt mode. The app requests an ephemeral auth session for sign in and sign out, which can reduce the iOS browser-sharing prompt.
+- `false`: With prompt mode. The app uses the shared browser auth session, which can reuse provider/browser cookies but may show the iOS prompt.
+
+Expo SDK 57 documents `preferEphemeralSession` as an iOS-only request, and whether it is honored depends on the user's browser and provider behavior.
