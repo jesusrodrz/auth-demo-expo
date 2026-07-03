@@ -156,6 +156,36 @@ function getRedirectUri(): string {
   });
 }
 
+function buildProviderLogoutUrl({
+  clientId,
+  discovery,
+  redirectUri,
+  token,
+}: {
+  clientId: string | undefined;
+  discovery: AuthSession.DiscoveryDocument | null;
+  redirectUri: string;
+  token: AuthSession.TokenResponse | null;
+}): string | null {
+  if (!discovery?.endSessionEndpoint) {
+    return null;
+  }
+
+  const logoutUrl = new URL(discovery.endSessionEndpoint);
+
+  if (token?.idToken) {
+    logoutUrl.searchParams.set("id_token_hint", token.idToken);
+  }
+
+  if (clientId) {
+    logoutUrl.searchParams.set("client_id", clientId);
+  }
+
+  logoutUrl.searchParams.set("post_logout_redirect_uri", redirectUri);
+
+  return logoutUrl.toString();
+}
+
 function AuthScreen({
   canRetry,
   isBusy,
@@ -274,7 +304,9 @@ function DemoAppScreen({
           <View style={styles.workspaceGrid}>
             {workflowCards.map((card) => (
               <View key={card.label} style={styles.workspaceCard}>
-                <View style={[styles.cardMark, styles[`cardMark_${card.tone}`]]} />
+                <View
+                  style={[styles.cardMark, styles[`cardMark_${card.tone}`]]}
+                />
                 <Text style={styles.workspaceCount}>{card.count}</Text>
                 <Text style={styles.workspaceLabel}>{card.label}</Text>
                 <View style={styles.cardStatus}>
@@ -284,7 +316,9 @@ function DemoAppScreen({
             ))}
           </View>
 
-          <View style={[styles.detailGrid, isCompact && styles.detailGridCompact]}>
+          <View
+            style={[styles.detailGrid, isCompact && styles.detailGridCompact]}
+          >
             <View style={styles.detailPanel}>
               <Text style={styles.sectionTitle}>Session</Text>
               <View style={styles.detailRow}>
@@ -477,7 +511,9 @@ export default function App() {
     setError(null);
 
     try {
-      await promptAsync();
+      await promptAsync({
+        preferEphemeralSession: true,
+      });
     } catch (nextError) {
       setError(`Could not start sign in: ${getErrorMessage(nextError)}`);
     } finally {
@@ -618,12 +654,39 @@ export default function App() {
   }, [response]);
 
   const signOut = useCallback(async () => {
+    const logoutUrl = buildProviderLogoutUrl({
+      clientId,
+      discovery,
+      redirectUri,
+      token,
+    });
+
     setToken(null);
     setUserInfo(null);
-    setError(null);
-    hasTriedAutoSignInRef.current = false;
-    await clearStoredAuthState();
-  }, []);
+    setError("Signed out. Tap Try again when you want to sign in again.");
+    hasTriedAutoSignInRef.current = true;
+
+    const clearSession = clearStoredAuthState();
+    const providerLogout = logoutUrl
+      ? WebBrowser.openAuthSessionAsync(logoutUrl, redirectUri)
+      : null;
+
+    await clearSession;
+
+    if (!providerLogout) {
+      return;
+    }
+
+    try {
+      await providerLogout;
+    } catch (nextError) {
+      setError(
+        `Signed out locally, but provider logout failed: ${getErrorMessage(
+          nextError,
+        )}`,
+      );
+    }
+  }, [clientId, discovery, redirectUri, token]);
 
   if (token) {
     return <DemoAppScreen onSignOut={signOut} userInfo={userInfo} />;

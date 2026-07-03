@@ -39,4 +39,28 @@ Do not configure a client secret for the Expo app.
 npm run web
 ```
 
+## Development build
+
+Use a development build for native OAuth/OIDC testing instead of Expo Go. This
+build uses the app's `authdemo` scheme, so the iOS sign-in prompt identifies the
+app instead of Expo.
+
+```sh
+npm run ios:dev
+npm run start:dev
+```
+
+For Android:
+
+```sh
+npm run android:dev
+npm run start:dev
+```
+
+Keep this redirect URI registered with the provider for native development:
+
+```text
+authdemo://callback
+```
+
 For native redirect testing, use a development build rather than Expo Go because OAuth/OIDC redirects require a custom app scheme.
