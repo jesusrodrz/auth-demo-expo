@@ -42,6 +42,19 @@ type WorkflowCard = {
   tone: "blue" | "green" | "rose";
 };
 
+type AuthScreenVariant = "loading" | "failed" | "signedOut" | "error";
+
+type AuthScreenContent = {
+  buttonLabel: string;
+  description: string;
+  eyebrow: string;
+  title: string;
+  variant: AuthScreenVariant;
+};
+
+const SIGN_IN_CANCELLED_MESSAGE = "Sign in was not completed.";
+const SIGNED_OUT_MESSAGE = "Signed out.";
+
 const logo = require("./assets/logo.png");
 
 const workflowCards: WorkflowCard[] = [
@@ -186,19 +199,86 @@ function buildProviderLogoutUrl({
   return logoutUrl.toString();
 }
 
+function getAuthScreenContent(
+  error: string | null,
+  isBusy: boolean,
+): AuthScreenContent {
+  if (!error) {
+    return {
+      buttonLabel: "Try again",
+      description: isBusy
+        ? "Preparing the secure browser sign-in for your workspace."
+        : "Opening the secure browser sign-in now.",
+      eyebrow: "Secure sign in",
+      title: isBusy ? "Getting things ready" : "Opening sign in",
+      variant: "loading",
+    };
+  }
+
+  if (error === SIGN_IN_CANCELLED_MESSAGE) {
+    return {
+      buttonLabel: "Try again",
+      description:
+        "The browser pop-up was closed before sign in finished. Press Try again to reopen it and continue.",
+      eyebrow: "Browser closed",
+      title: "Sign in was not completed",
+      variant: "failed",
+    };
+  }
+
+  if (error === SIGNED_OUT_MESSAGE || error.startsWith("Signed out locally")) {
+    return {
+      buttonLabel: "Sign in again",
+      description:
+        "Your session was cleared from this app. Press Sign in again when you are ready to continue.",
+      eyebrow: "Session ended",
+      title: "You are signed out",
+      variant: "signedOut",
+    };
+  }
+
+  return {
+    buttonLabel: "Try again",
+    description: `${error} Press Try again to open secure sign in again.`,
+    eyebrow: "Needs attention",
+    title: "Sign in needs another try",
+    variant: "error",
+  };
+}
+
 function AuthScreen({
   canRetry,
+  content,
   isBusy,
-  message,
   onRetry,
 }: {
   canRetry: boolean;
+  content: AuthScreenContent;
   isBusy: boolean;
-  message: string;
   onRetry: () => void;
 }) {
+  const statusStyle = {
+    error: styles.authStatusError,
+    failed: styles.authStatusFailed,
+    loading: styles.authStatusLoading,
+    signedOut: styles.authStatusSignedOut,
+  }[content.variant];
+  const statusIconStyle = {
+    error: styles.authStatusIconError,
+    failed: styles.authStatusIconFailed,
+    loading: styles.authStatusIconLoading,
+    signedOut: styles.authStatusIconSignedOut,
+  }[content.variant];
+  const statusTextStyle = {
+    error: styles.authStatusTextError,
+    failed: styles.authStatusTextFailed,
+    loading: styles.authStatusTextLoading,
+    signedOut: styles.authStatusTextSignedOut,
+  }[content.variant];
+  const statusMark = content.variant === "signedOut" ? "i" : "!";
+
   return (
-    <View style={styles.authScreen}>
+    <SafeAreaView style={styles.authScreen}>
       <StatusBar style="dark" />
       <View style={styles.authCard}>
         <Image
@@ -206,8 +286,20 @@ function AuthScreen({
           source={logo}
           style={styles.authLogo}
         />
-        <ActivityIndicator color="#0867ff" size="small" />
-        <Text style={styles.authMessage}>{message}</Text>
+        <View style={[styles.authStatusBadge, statusStyle]}>
+          {content.variant === "loading" || isBusy ? (
+            <ActivityIndicator color="#0867ff" size="small" />
+          ) : (
+            <View style={[styles.authStatusIcon, statusIconStyle]}>
+              <Text style={styles.authStatusIconText}>{statusMark}</Text>
+            </View>
+          )}
+          <Text style={[styles.authEyebrow, statusTextStyle]}>
+            {content.eyebrow}
+          </Text>
+        </View>
+        <Text style={styles.authTitle}>{content.title}</Text>
+        <Text style={styles.authMessage}>{content.description}</Text>
         {canRetry ? (
           <Pressable
             accessibilityRole="button"
@@ -218,11 +310,11 @@ function AuthScreen({
               (pressed || isBusy) && styles.buttonPressed,
             ]}
           >
-            <Text style={styles.retryButtonText}>Try again</Text>
+            <Text style={styles.retryButtonText}>{content.buttonLabel}</Text>
           </Pressable>
         ) : null}
       </View>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -649,7 +741,7 @@ export default function App() {
     }
 
     if (response?.type === "dismiss" || response?.type === "cancel") {
-      setError("Sign in was not completed.");
+      setError(SIGN_IN_CANCELLED_MESSAGE);
     }
   }, [response]);
 
@@ -663,7 +755,7 @@ export default function App() {
 
     setToken(null);
     setUserInfo(null);
-    setError("Signed out. Tap Try again when you want to sign in again.");
+    setError(SIGNED_OUT_MESSAGE);
     hasTriedAutoSignInRef.current = true;
 
     const clearSession = clearStoredAuthState();
@@ -695,17 +787,13 @@ export default function App() {
   const isBusy =
     isRestoringSession || isLoadingDiscovery || isExchanging || isPrompting;
   const canRetry = Boolean(error) && !isBusy;
-  const authMessage = error
-    ? error
-    : isBusy
-      ? "Preparing your secure workspace..."
-      : "Opening secure sign in...";
+  const authContent = getAuthScreenContent(error, isBusy);
 
   return (
     <AuthScreen
       canRetry={canRetry}
+      content={authContent}
       isBusy={isBusy}
-      message={authMessage}
       onRetry={retryAuth}
     />
   );
@@ -764,20 +852,27 @@ const styles = StyleSheet.create({
   },
   authCard: {
     alignItems: "center",
-    gap: 18,
-    padding: 24,
+    gap: 14,
+    maxWidth: 420,
+    paddingHorizontal: 26,
+    width: "100%",
+  },
+  authEyebrow: {
+    fontSize: 13,
+    fontWeight: "900",
   },
   authLogo: {
-    height: 61,
+    height: 66,
+    marginBottom: 8,
     resizeMode: "contain",
-    width: 200,
+    width: 218,
   },
   authMessage: {
-    color: "#777991",
-    fontSize: 14,
-    fontWeight: "600",
-    lineHeight: 20,
-    maxWidth: 320,
+    color: "#6f7288",
+    fontSize: 15,
+    fontWeight: "700",
+    lineHeight: 22,
+    maxWidth: 360,
     textAlign: "center",
   },
   authScreen: {
@@ -785,7 +880,74 @@ const styles = StyleSheet.create({
     backgroundColor: "#f7f7fb",
     flex: 1,
     justifyContent: "center",
-    padding: 24,
+    paddingHorizontal: 24,
+    paddingVertical: 32,
+  },
+  authStatusBadge: {
+    alignItems: "center",
+    borderRadius: 999,
+    flexDirection: "row",
+    gap: 8,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  authStatusError: {
+    backgroundColor: "#fff1f1",
+  },
+  authStatusFailed: {
+    backgroundColor: "#fff1f1",
+  },
+  authStatusIcon: {
+    alignItems: "center",
+    borderRadius: 10,
+    height: 20,
+    justifyContent: "center",
+    width: 20,
+  },
+  authStatusIconError: {
+    backgroundColor: "#ff4d5d",
+  },
+  authStatusIconFailed: {
+    backgroundColor: "#ff4d5d",
+  },
+  authStatusIconLoading: {
+    backgroundColor: "#0867ff",
+  },
+  authStatusIconSignedOut: {
+    backgroundColor: "#0867ff",
+  },
+  authStatusIconText: {
+    color: "#fff",
+    fontSize: 13,
+    fontWeight: "900",
+    lineHeight: 17,
+  },
+  authStatusLoading: {
+    backgroundColor: "#eaf2ff",
+  },
+  authStatusSignedOut: {
+    backgroundColor: "#eaf2ff",
+  },
+  authStatusTextError: {
+    color: "#d72f45",
+  },
+  authStatusTextFailed: {
+    color: "#d72f45",
+  },
+  authStatusTextLoading: {
+    color: "#0867ff",
+  },
+  authStatusTextSignedOut: {
+    color: "#0867ff",
+  },
+  authTitle: {
+    color: "#292a38",
+    fontSize: 26,
+    fontWeight: "900",
+    lineHeight: 32,
+    maxWidth: 360,
+    textAlign: "center",
   },
   avatar: {
     alignItems: "center",
@@ -1185,15 +1347,17 @@ const styles = StyleSheet.create({
   retryButton: {
     alignItems: "center",
     backgroundColor: "#0867ff",
-    borderRadius: 8,
+    borderRadius: 12,
     justifyContent: "center",
-    minHeight: 44,
-    paddingHorizontal: 22,
+    marginTop: 6,
+    minHeight: 50,
+    minWidth: 178,
+    paddingHorizontal: 24,
   },
   retryButtonText: {
     color: "#fff",
-    fontSize: 14,
-    fontWeight: "800",
+    fontSize: 16,
+    fontWeight: "900",
   },
   sectionTitle: {
     color: "#2b2b38",
