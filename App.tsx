@@ -2,14 +2,17 @@ import { StatusBar } from "expo-status-bar";
 import * as AuthSession from "expo-auth-session";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Image,
   Platform,
   Pressable,
+  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 
@@ -17,6 +20,7 @@ WebBrowser.maybeCompleteAuthSession();
 
 const AUTH_STATE_KEY = "auth-demo.oidc-session.v1";
 const DEFAULT_SCOPES = "openid profile email offline_access";
+const DEFAULT_WEB_REDIRECT_URI = "http://localhost:5173/";
 const REDIRECT_SCHEME = "authdemo";
 const REDIRECT_PATH = "callback";
 
@@ -30,6 +34,27 @@ type LocalStorageLike = {
   setItem: (key: string, value: string) => void;
   removeItem: (key: string) => void;
 };
+
+type WorkflowCard = {
+  count: string;
+  label: string;
+  status: "Active" | "Synced" | "Ready";
+  tone: "blue" | "green" | "rose";
+};
+
+const logo = require("./assets/logo.png");
+
+const workflowCards: WorkflowCard[] = [
+  { count: "24", label: "Open roles", status: "Active", tone: "blue" },
+  { count: "118", label: "Candidates", status: "Synced", tone: "green" },
+  { count: "9", label: "Interviews", status: "Ready", tone: "rose" },
+];
+
+const activityItems = [
+  "OIDC session restored securely",
+  "Candidate pipeline synced",
+  "Hiring workspace ready",
+];
 
 function getWebStorage(): LocalStorageLike | null {
   const storage = (globalThis as { localStorage?: LocalStorageLike })
@@ -91,32 +116,21 @@ function getErrorMessage(error: unknown): string {
 
 function getProfileLabel(userInfo: Record<string, unknown> | null): string {
   if (!userInfo) {
-    return "No profile loaded";
+    return "Team member";
   }
 
-  const name =
-    userInfo.name ??
-    userInfo.preferred_username ??
-    userInfo.email ??
-    userInfo.sub;
-  return typeof name === "string" ? name : "Profile loaded";
+  const name = userInfo.name ?? userInfo.preferred_username ?? userInfo.email;
+  return typeof name === "string" && name.trim() ? name : "Team member";
 }
 
-function formatExpiry(token: AuthSession.TokenResponse | null): string {
-  if (!token) {
-    return "No token";
-  }
-
-  if (!token.expiresIn) {
-    return "No expiration provided";
-  }
-
-  const expiresAt = new Date((token.issuedAt + token.expiresIn) * 1000);
-  return expiresAt.toLocaleString();
-}
-
-function formatJson(value: unknown): string {
-  return JSON.stringify(value, null, 2);
+function getInitials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 }
 
 function getRedirectUri(): string {
@@ -127,18 +141,201 @@ function getRedirectUri(): string {
   }
 
   if (Platform.OS === "web") {
-    console.log(
-      `No redirect URI configured, using default for web: ${AuthSession.makeRedirectUri()}`,
-    );
+    const host = globalThis.location?.hostname;
+
+    if (host === "localhost" || host === "127.0.0.1") {
+      return DEFAULT_WEB_REDIRECT_URI;
+    }
+
     return AuthSession.makeRedirectUri();
   }
-  console.log(
-    `No redirect URI configured, using default for native: ${REDIRECT_SCHEME}://${REDIRECT_PATH}`,
-  );
+
   return AuthSession.makeRedirectUri({
     scheme: REDIRECT_SCHEME,
     path: REDIRECT_PATH,
   });
+}
+
+function AuthScreen({
+  canRetry,
+  isBusy,
+  message,
+  onRetry,
+}: {
+  canRetry: boolean;
+  isBusy: boolean;
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <View style={styles.authScreen}>
+      <StatusBar style="dark" />
+      <View style={styles.authCard}>
+        <Image
+          accessibilityLabel="Insightt"
+          source={logo}
+          style={styles.authLogo}
+        />
+        <ActivityIndicator color="#0867ff" size="small" />
+        <Text style={styles.authMessage}>{message}</Text>
+        {canRetry ? (
+          <Pressable
+            accessibilityRole="button"
+            disabled={isBusy}
+            onPress={onRetry}
+            style={({ pressed }) => [
+              styles.retryButton,
+              (pressed || isBusy) && styles.buttonPressed,
+            ]}
+          >
+            <Text style={styles.retryButtonText}>Try again</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function DemoAppScreen({
+  onSignOut,
+  userInfo,
+}: {
+  onSignOut: () => void;
+  userInfo: Record<string, unknown> | null;
+}) {
+  const { width } = useWindowDimensions();
+  const isCompact = width < 860;
+  const profileName = getProfileLabel(userInfo);
+
+  return (
+    <SafeAreaView style={styles.appRoot}>
+      <StatusBar style="dark" />
+      <View style={styles.topBar}>
+        <Image
+          accessibilityLabel="Insightt"
+          source={logo}
+          style={styles.topLogo}
+        />
+        <View style={styles.topActions}>
+          <View style={styles.iconButton}>
+            <Text style={styles.iconButtonText}>●</Text>
+          </View>
+          <View style={styles.profileAvatar}>
+            <Text style={styles.profileAvatarText}>
+              {getInitials(profileName)}
+            </Text>
+          </View>
+          {isCompact ? null : (
+            <Text numberOfLines={1} style={styles.profileName}>
+              {profileName}
+            </Text>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            onPress={onSignOut}
+            style={({ pressed }) => [
+              styles.signOutButton,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <Text style={styles.signOutText}>Sign out</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.shell}>
+        <ScrollView
+          contentContainerStyle={[
+            styles.content,
+            isCompact && styles.contentCompact,
+          ]}
+          horizontal={false}
+          showsVerticalScrollIndicator={false}
+        >
+          <View
+            style={[
+              styles.welcomePanel,
+              isCompact && styles.welcomePanelCompact,
+            ]}
+          >
+            <View style={styles.welcomeCopy}>
+              <Text style={styles.kickerText}>Signed in</Text>
+              <Text style={styles.welcomeTitle}>Welcome back</Text>
+              <Text style={styles.welcomeText}>
+                Your HR workspace is connected and ready for this demo session.
+              </Text>
+            </View>
+            <View style={styles.sessionPill}>
+              <View style={styles.sessionDot} />
+              <Text style={styles.sessionPillText}>Secure session active</Text>
+            </View>
+          </View>
+
+          <View style={styles.workspaceGrid}>
+            {workflowCards.map((card) => (
+              <View key={card.label} style={styles.workspaceCard}>
+                <View style={[styles.cardMark, styles[`cardMark_${card.tone}`]]} />
+                <Text style={styles.workspaceCount}>{card.count}</Text>
+                <Text style={styles.workspaceLabel}>{card.label}</Text>
+                <View style={styles.cardStatus}>
+                  <Text style={styles.cardStatusText}>{card.status}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+
+          <View style={[styles.detailGrid, isCompact && styles.detailGridCompact]}>
+            <View style={styles.detailPanel}>
+              <Text style={styles.sectionTitle}>Session</Text>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Provider</Text>
+                <Text style={styles.detailValue}>OIDC public client</Text>
+              </View>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Profile</Text>
+                <Text numberOfLines={1} style={styles.detailValue}>
+                  {profileName}
+                </Text>
+              </View>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Access</Text>
+                <Text style={styles.detailValue}>Stored locally</Text>
+              </View>
+            </View>
+
+            <View style={styles.detailPanel}>
+              <Text style={styles.sectionTitle}>Activity</Text>
+              {activityItems.map((item) => (
+                <View key={item} style={styles.activityItem}>
+                  <View style={styles.activityDot} />
+                  <Text style={styles.activityText}>{item}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+
+          <View style={[styles.ctaBand, isCompact && styles.ctaBandCompact]}>
+            <View>
+              <Text style={styles.ctaTitle}>Demo workspace ready</Text>
+              <Text style={styles.ctaText}>
+                Authentication is complete. Use sign out to reset the flow.
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onSignOut}
+              style={({ pressed }) => [
+                styles.primaryAction,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Text style={styles.primaryActionText}>Sign out</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
+      </View>
+    </SafeAreaView>
+  );
 }
 
 export default function App() {
@@ -149,7 +346,8 @@ export default function App() {
     [],
   );
   const redirectUri = useMemo(() => getRedirectUri(), []);
-  console.log("redirectUri", redirectUri);
+
+  const hasTriedAutoSignInRef = useRef(false);
   const [discovery, setDiscovery] =
     useState<AuthSession.DiscoveryDocument | null>(null);
   const [token, setToken] = useState<AuthSession.TokenResponse | null>(null);
@@ -157,7 +355,10 @@ export default function App() {
     null,
   );
   const [isLoadingDiscovery, setIsLoadingDiscovery] = useState(false);
+  const [isRestoringSession, setIsRestoringSession] = useState(true);
   const [isExchanging, setIsExchanging] = useState(false);
+  const [isPrompting, setIsPrompting] = useState(false);
+  const [discoveryAttempt, setDiscoveryAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const isConfigured = Boolean(issuer && clientId);
@@ -207,6 +408,7 @@ export default function App() {
     async function discover() {
       if (!issuer) {
         setDiscovery(null);
+        setError("OIDC issuer is not configured.");
         return;
       }
 
@@ -238,7 +440,7 @@ export default function App() {
     return () => {
       isMounted = false;
     };
-  }, [issuer]);
+  }, [issuer, discoveryAttempt]);
 
   useEffect(() => {
     let isMounted = true;
@@ -246,12 +448,16 @@ export default function App() {
     async function restoreSession() {
       const storedState = await readStoredAuthState();
 
-      if (!storedState || !isMounted) {
+      if (!isMounted) {
         return;
       }
 
-      setToken(new AuthSession.TokenResponse(storedState.token));
-      setUserInfo(storedState.userInfo);
+      if (storedState) {
+        setToken(new AuthSession.TokenResponse(storedState.token));
+        setUserInfo(storedState.userInfo);
+      }
+
+      setIsRestoringSession(false);
     }
 
     restoreSession();
@@ -260,6 +466,74 @@ export default function App() {
       isMounted = false;
     };
   }, []);
+
+  const signIn = useCallback(async () => {
+    if (!request || !discovery) {
+      setError("Authentication is still getting ready. Please try again.");
+      return;
+    }
+
+    setIsPrompting(true);
+    setError(null);
+
+    try {
+      await promptAsync();
+    } catch (nextError) {
+      setError(`Could not start sign in: ${getErrorMessage(nextError)}`);
+    } finally {
+      setIsPrompting(false);
+    }
+  }, [discovery, promptAsync, request]);
+
+  const retryAuth = useCallback(() => {
+    if (!isConfigured) {
+      setError("OIDC issuer or client ID is not configured.");
+      return;
+    }
+
+    if (!discovery || !request) {
+      hasTriedAutoSignInRef.current = false;
+      setError(null);
+      setDiscovery(null);
+      setDiscoveryAttempt((attempt) => attempt + 1);
+      return;
+    }
+
+    signIn();
+  }, [discovery, isConfigured, request, signIn]);
+
+  useEffect(() => {
+    if (
+      token ||
+      isRestoringSession ||
+      isLoadingDiscovery ||
+      isPrompting ||
+      hasTriedAutoSignInRef.current
+    ) {
+      return;
+    }
+
+    if (!isConfigured) {
+      setError("OIDC issuer or client ID is not configured.");
+      return;
+    }
+
+    if (!discovery || !request) {
+      return;
+    }
+
+    hasTriedAutoSignInRef.current = true;
+    signIn();
+  }, [
+    discovery,
+    isConfigured,
+    isLoadingDiscovery,
+    isPrompting,
+    isRestoringSession,
+    request,
+    signIn,
+    token,
+  ]);
 
   useEffect(() => {
     let isMounted = true;
@@ -335,248 +609,720 @@ export default function App() {
   useEffect(() => {
     if (response?.type === "error") {
       setError(response.error?.message ?? "OIDC authorization was rejected.");
+      return;
+    }
+
+    if (response?.type === "dismiss" || response?.type === "cancel") {
+      setError("Sign in was not completed.");
     }
   }, [response]);
-
-  const signIn = useCallback(async () => {
-    setError(null);
-    await promptAsync();
-  }, [promptAsync]);
 
   const signOut = useCallback(async () => {
     setToken(null);
     setUserInfo(null);
     setError(null);
+    hasTriedAutoSignInRef.current = false;
     await clearStoredAuthState();
   }, []);
 
-  const statusText = token
-    ? `Signed in as ${getProfileLabel(userInfo)}`
-    : isConfigured
-      ? "Ready to sign in"
-      : "Missing OIDC environment variables";
-  const canSignIn =
-    isConfigured && Boolean(discovery && request) && !isExchanging;
+  if (token) {
+    return <DemoAppScreen onSignOut={signOut} userInfo={userInfo} />;
+  }
+
+  const isBusy =
+    isRestoringSession || isLoadingDiscovery || isExchanging || isPrompting;
+  const canRetry = Boolean(error) && !isBusy;
+  const authMessage = error
+    ? error
+    : isBusy
+      ? "Preparing your secure workspace..."
+      : "Opening secure sign in...";
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <StatusBar style="dark" />
-
-      <View style={styles.header}>
-        <Text style={styles.kicker}>OIDC public client</Text>
-        <Text style={styles.title}>Auth Demo</Text>
-        <Text style={styles.subtitle}>{statusText}</Text>
-      </View>
-
-      <View style={styles.panel}>
-        <View style={styles.row}>
-          <Text style={styles.label}>Issuer</Text>
-          <Text style={styles.value}>
-            {issuer || "Set EXPO_PUBLIC_OIDC_ISSUER"}
-          </Text>
-        </View>
-
-        <View style={styles.row}>
-          <Text style={styles.label}>Client ID</Text>
-          <Text style={styles.value}>
-            {clientId || "Set EXPO_PUBLIC_OIDC_CLIENT_ID"}
-          </Text>
-        </View>
-
-        <View style={styles.row}>
-          <Text style={styles.label}>Redirect URI</Text>
-          <Text selectable style={styles.value}>
-            {redirectUri}
-          </Text>
-        </View>
-
-        <View style={styles.row}>
-          <Text style={styles.label}>Scopes</Text>
-          <Text style={styles.value}>{scopes.join(" ")}</Text>
-        </View>
-      </View>
-
-      {error ? (
-        <View style={[styles.panel, styles.errorPanel]}>
-          <Text style={styles.errorTitle}>Authentication error</Text>
-          <Text style={styles.errorText}>{error}</Text>
-        </View>
-      ) : null}
-
-      <View style={styles.actions}>
-        <Pressable
-          accessibilityRole="button"
-          disabled={!canSignIn}
-          onPress={signIn}
-          style={({ pressed }) => [
-            styles.button,
-            styles.primaryButton,
-            (!canSignIn || pressed) && styles.buttonPressed,
-          ]}
-        >
-          {isLoadingDiscovery || isExchanging ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <Text style={styles.primaryButtonText}>
-              {token ? "Sign in again" : "Sign in"}
-            </Text>
-          )}
-        </Pressable>
-
-        <Pressable
-          accessibilityRole="button"
-          disabled={!token}
-          onPress={signOut}
-          style={({ pressed }) => [
-            styles.button,
-            styles.secondaryButton,
-            (!token || pressed) && styles.buttonPressed,
-          ]}
-        >
-          <Text style={styles.secondaryButtonText}>Sign out</Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.panel}>
-        <Text style={styles.sectionTitle}>Session</Text>
-        <View style={styles.row}>
-          <Text style={styles.label}>Access token</Text>
-          <Text style={styles.value}>
-            {token ? "Stored locally" : "Not available"}
-          </Text>
-        </View>
-        <View style={styles.row}>
-          <Text style={styles.label}>Expires</Text>
-          <Text style={styles.value}>{formatExpiry(token)}</Text>
-        </View>
-        <View style={styles.row}>
-          <Text style={styles.label}>User info</Text>
-          <Text selectable style={styles.codeValue}>
-            {userInfo ? formatJson(userInfo) : "Not loaded"}
-          </Text>
-        </View>
-      </View>
-    </ScrollView>
+    <AuthScreen
+      canRetry={canRetry}
+      isBusy={isBusy}
+      message={authMessage}
+      onRetry={retryAuth}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  actions: {
-    flexDirection: "row",
-    gap: 12,
-    width: "100%",
+  actionChip: {
+    backgroundColor: "#dbeafe",
+    borderRadius: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
   },
-  button: {
-    alignItems: "center",
+  actionChipText: {
+    color: "#0067ff",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  appRoot: {
+    backgroundColor: "#fff",
+    flex: 1,
+  },
+  applicationRow: {
+    backgroundColor: "#fff",
     borderRadius: 8,
+    marginBottom: 8,
+    overflow: "hidden",
+    width: 1110,
+  },
+  assigneeBubble: {
+    alignItems: "center",
+    backgroundColor: "#26324a",
+    borderColor: "#fff",
+    borderRadius: 12,
+    borderWidth: 2,
+    height: 28,
+    justifyContent: "center",
+    width: 28,
+  },
+  assigneeBubbleMore: {
+    backgroundColor: "#0867ff",
+    width: 34,
+  },
+  assigneeBubbleOverlap: {
+    marginLeft: -8,
+  },
+  assigneeStack: {
+    flexDirection: "row",
+  },
+  assigneeText: {
+    color: "#fff",
+    fontSize: 10,
+    fontWeight: "800",
+  },
+  assigneeCell: {
+    width: 118,
+  },
+  authCard: {
+    alignItems: "center",
+    gap: 18,
+    padding: 24,
+  },
+  authLogo: {
+    height: 61,
+    resizeMode: "contain",
+    width: 200,
+  },
+  authMessage: {
+    color: "#777991",
+    fontSize: 14,
+    fontWeight: "600",
+    lineHeight: 20,
+    maxWidth: 320,
+    textAlign: "center",
+  },
+  authScreen: {
+    alignItems: "center",
+    backgroundColor: "#f7f7fb",
     flex: 1,
     justifyContent: "center",
-    minHeight: 48,
-    paddingHorizontal: 16,
+    padding: 24,
+  },
+  avatar: {
+    alignItems: "center",
+    backgroundColor: "#e2e8f0",
+    borderRadius: 8,
+    height: 36,
+    justifyContent: "center",
+    width: 36,
+  },
+  avatarText: {
+    color: "#26324a",
+    fontSize: 12,
+    fontWeight: "800",
   },
   buttonPressed: {
     opacity: 0.58,
   },
-  codeValue: {
-    color: "#24313f",
-    flex: 1,
-    fontFamily: Platform.select({
-      ios: "Menlo",
-      android: "monospace",
-      default: "monospace",
-    }),
-    fontSize: 12,
-    lineHeight: 18,
+  activityDot: {
+    backgroundColor: "#0867ff",
+    borderRadius: 4,
+    height: 8,
+    marginTop: 6,
+    width: 8,
   },
-  container: {
-    alignItems: "center",
-    backgroundColor: "#f5f7fb",
-    flexGrow: 1,
-    gap: 16,
-    justifyContent: "center",
-    padding: 24,
-  },
-  errorPanel: {
-    backgroundColor: "#fff4f2",
-    borderColor: "#f3b5ad",
-  },
-  errorText: {
-    color: "#8f2418",
-    fontSize: 14,
-    lineHeight: 20,
-  },
-  errorTitle: {
-    color: "#64170f",
-    fontSize: 15,
-    fontWeight: "700",
-  },
-  header: {
-    gap: 6,
-    maxWidth: 680,
-    width: "100%",
-  },
-  kicker: {
-    color: "#2f6f68",
-    fontSize: 13,
-    fontWeight: "700",
-    textTransform: "uppercase",
-  },
-  label: {
-    color: "#607080",
-    fontSize: 13,
-    fontWeight: "700",
-    width: 112,
-  },
-  panel: {
-    backgroundColor: "#fff",
-    borderColor: "#dce3ea",
-    borderRadius: 8,
-    borderWidth: 1,
-    gap: 12,
-    maxWidth: 680,
-    padding: 16,
-    width: "100%",
-  },
-  primaryButton: {
-    backgroundColor: "#246bfe",
-  },
-  primaryButtonText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  row: {
+  activityItem: {
     alignItems: "flex-start",
     flexDirection: "row",
-    gap: 12,
+    gap: 10,
+    paddingVertical: 8,
   },
-  secondaryButton: {
-    backgroundColor: "#e7edf3",
-  },
-  secondaryButtonText: {
-    color: "#25313f",
-    fontSize: 16,
-    fontWeight: "700",
-  },
-  sectionTitle: {
-    color: "#17212b",
-    fontSize: 18,
-    fontWeight: "800",
-  },
-  subtitle: {
-    color: "#465565",
-    fontSize: 16,
-    lineHeight: 22,
-  },
-  title: {
-    color: "#101820",
-    fontSize: 38,
-    fontWeight: "800",
-  },
-  value: {
-    color: "#24313f",
+  activityText: {
+    color: "#555873",
     flex: 1,
     fontSize: 14,
+    fontWeight: "700",
     lineHeight: 20,
+  },
+  cardMark: {
+    borderRadius: 8,
+    height: 32,
+    marginBottom: 18,
+    transform: [{ rotate: "45deg" }],
+    width: 32,
+  },
+  cardMark_blue: {
+    backgroundColor: "#0867ff",
+  },
+  cardMark_green: {
+    backgroundColor: "#00c48c",
+  },
+  cardMark_rose: {
+    backgroundColor: "#ff8ba7",
+  },
+  cardStatus: {
+    alignSelf: "flex-start",
+    backgroundColor: "#dbeafe",
+    borderRadius: 5,
+    marginTop: 18,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  cardStatusText: {
+    color: "#0067ff",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  candidateCell: {
+    width: 164,
+  },
+  candidateCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  candidateLocation: {
+    color: "#777991",
+    fontSize: 13,
+    fontWeight: "500",
+  },
+  candidateName: {
+    color: "#2b2b38",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  cell: {
+    justifyContent: "center",
+    paddingHorizontal: 12,
+  },
+  content: {
+    paddingBottom: 28,
+    paddingHorizontal: 30,
+    paddingTop: 30,
+  },
+  contentCompact: {
+    paddingHorizontal: 16,
+    paddingTop: 18,
+  },
+  ctaBand: {
+    alignItems: "center",
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    flexDirection: "row",
+    gap: 18,
+    justifyContent: "space-between",
+    marginTop: 18,
+    padding: 20,
+    width: "100%",
+  },
+  ctaBandCompact: {
+    alignItems: "stretch",
+    flexDirection: "column",
+  },
+  ctaText: {
+    color: "#777991",
+    fontSize: 14,
+    fontWeight: "600",
+    lineHeight: 20,
+  },
+  ctaTitle: {
+    color: "#2b2b38",
+    fontSize: 18,
+    fontWeight: "900",
+    marginBottom: 4,
+  },
+  detailGrid: {
+    flexDirection: "row",
+    gap: 18,
+    marginTop: 18,
+    width: "100%",
+  },
+  detailGridCompact: {
+    flexDirection: "column",
+  },
+  detailLabel: {
+    color: "#777991",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  detailPanel: {
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    flex: 1,
+    padding: 20,
+  },
+  detailRow: {
+    borderTopColor: "#ececf4",
+    borderTopWidth: 1,
+    gap: 4,
+    paddingVertical: 12,
+  },
+  detailValue: {
+    color: "#2b2b38",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  experienceCell: {
+    color: "#2b2b38",
+    fontSize: 14,
+    fontWeight: "800",
+    width: 140,
+  },
+  footer: {
+    alignItems: "center",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingHorizontal: 2,
+    paddingTop: 16,
+    width: 1110,
+  },
+  footerLink: {
+    color: "#0867ff",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  footerText: {
+    color: "#2b2b38",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  iconButton: {
+    alignItems: "center",
+    backgroundColor: "#e4e5ef",
+    borderRadius: 16,
+    height: 40,
+    justifyContent: "center",
+    width: 40,
+  },
+  iconButtonText: {
+    color: "#2b2b38",
+    fontSize: 14,
+  },
+  kickerText: {
+    color: "#0867ff",
+    fontSize: 13,
+    fontWeight: "900",
+    textTransform: "uppercase",
+  },
+  metaLabel: {
+    color: "#777991",
+    fontWeight: "800",
+  },
+  metaText: {
+    color: "#777991",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  moreAction: {
+    color: "#777991",
+    fontSize: 24,
+    fontWeight: "800",
+    paddingHorizontal: 12,
+  },
+  navBadge: {
+    alignItems: "center",
+    backgroundColor: "#ff4d5d",
+    borderRadius: 8,
+    height: 16,
+    justifyContent: "center",
+    marginLeft: "auto",
+    minWidth: 16,
+  },
+  navBadgeText: {
+    color: "#fff",
+    fontSize: 10,
+    fontWeight: "800",
+  },
+  navGroup: {
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    gap: 8,
+    padding: 10,
+  },
+  navIcon: {
+    alignItems: "center",
+    backgroundColor: "#f1f1f8",
+    borderRadius: 12,
+    height: 34,
+    justifyContent: "center",
+    width: 34,
+  },
+  navIconActive: {
+    backgroundColor: "#0867ff",
+  },
+  navIconText: {
+    color: "#7d7f98",
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  navIconTextActive: {
+    color: "#fff",
+  },
+  navLabel: {
+    color: "#777991",
+    flex: 1,
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  navLabelActive: {
+    color: "#0867ff",
+  },
+  navLink: {
+    alignItems: "center",
+    borderRadius: 12,
+    flexDirection: "row",
+    gap: 12,
+    minHeight: 54,
+    paddingHorizontal: 10,
+  },
+  navLinkActive: {
+    backgroundColor: "#c8ddff",
+  },
+  notesCell: {
+    color: "#0067ff",
+    fontSize: 14,
+    fontWeight: "800",
+    width: 122,
+  },
+  pageHeader: {
+    alignItems: "flex-start",
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 28,
+    width: 1110,
+  },
+  pageHeaderCompact: {
+    gap: 18,
+  },
+  pageTitle: {
+    color: "#2b2b38",
+    fontSize: 40,
+    fontWeight: "900",
+  },
+  positionCell: {
+    color: "#2b2b38",
+    fontSize: 15,
+    fontWeight: "800",
+    width: 192,
+  },
+  postActions: {
+    gap: 8,
+  },
+  postButton: {
+    alignItems: "center",
+    backgroundColor: "#fff",
+    borderRadius: 8,
+    height: 40,
+    justifyContent: "center",
+    paddingHorizontal: 18,
+  },
+  postButtonRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    justifyContent: "flex-end",
+  },
+  postButtonText: {
+    color: "#0067ff",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  postLabel: {
+    color: "#777991",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  primaryIconButton: {
+    alignItems: "center",
+    backgroundColor: "#0867ff",
+    borderRadius: 12,
+    height: 40,
+    justifyContent: "center",
+    width: 40,
+  },
+  primaryIconText: {
+    color: "#fff",
+    fontSize: 15,
+    fontWeight: "900",
+  },
+  primaryAction: {
+    alignItems: "center",
+    backgroundColor: "#0867ff",
+    borderRadius: 8,
+    justifyContent: "center",
+    minHeight: 42,
+    paddingHorizontal: 18,
+  },
+  primaryActionText: {
+    color: "#fff",
+    fontSize: 14,
+    fontWeight: "900",
+  },
+  profileAvatar: {
+    alignItems: "center",
+    backgroundColor: "#1f2937",
+    borderRadius: 20,
+    height: 40,
+    justifyContent: "center",
+    width: 40,
+  },
+  profileAvatarText: {
+    color: "#fff",
+    fontSize: 12,
+    fontWeight: "900",
+  },
+  profileName: {
+    color: "#2b2b38",
+    fontSize: 14,
+    fontWeight: "900",
+    maxWidth: 120,
+  },
+  rankBadge: {
+    alignItems: "center",
+    borderRadius: 8,
+    height: 30,
+    justifyContent: "center",
+    transform: [{ rotate: "45deg" }],
+    width: 30,
+  },
+  rankBadge_gold: {
+    backgroundColor: "#f7c948",
+  },
+  rankBadge_green: {
+    backgroundColor: "#27d980",
+  },
+  rankBadge_rose: {
+    backgroundColor: "#ff8ba7",
+  },
+  rankBadgeInner: {
+    backgroundColor: "#2b2b38",
+    borderRadius: 4,
+    height: 18,
+    width: 18,
+  },
+  rankCell: {
+    alignItems: "center",
+    width: 154,
+  },
+  retryButton: {
+    alignItems: "center",
+    backgroundColor: "#0867ff",
+    borderRadius: 8,
+    justifyContent: "center",
+    minHeight: 44,
+    paddingHorizontal: 22,
+  },
+  retryButtonText: {
+    color: "#fff",
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  sectionTitle: {
+    color: "#2b2b38",
+    fontSize: 18,
+    fontWeight: "900",
+    marginBottom: 12,
+  },
+  sessionDot: {
+    backgroundColor: "#00c48c",
+    borderRadius: 5,
+    height: 10,
+    width: 10,
+  },
+  sessionPill: {
+    alignItems: "center",
+    alignSelf: "flex-start",
+    backgroundColor: "#e9fbf5",
+    borderRadius: 8,
+    flexDirection: "row",
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  sessionPillText: {
+    color: "#00a979",
+    fontSize: 13,
+    fontWeight: "900",
+  },
+  rowActions: {
+    flexDirection: "row",
+    gap: 6,
+    marginLeft: "auto",
+  },
+  rowMain: {
+    alignItems: "center",
+    borderBottomColor: "#dfe1ea",
+    borderBottomWidth: 1,
+    flexDirection: "row",
+    height: 69,
+  },
+  rowMeta: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 24,
+    minHeight: 49,
+    paddingHorizontal: 12,
+  },
+  shell: {
+    backgroundColor: "#f2f2f8",
+    flex: 1,
+  },
+  sidebar: {
+    justifyContent: "space-between",
+    paddingBottom: 30,
+    paddingLeft: 30,
+    paddingTop: 30,
+    width: 270,
+  },
+  sidebarCompact: {
+    gap: 14,
+    paddingBottom: 0,
+    paddingRight: 30,
+    width: "100%",
+  },
+  signOutButton: {
+    alignItems: "center",
+    borderColor: "#d8dbea",
+    borderRadius: 8,
+    borderWidth: 1,
+    minHeight: 36,
+    justifyContent: "center",
+    paddingHorizontal: 12,
+  },
+  signOutText: {
+    color: "#555873",
+    fontSize: 13,
+    fontWeight: "800",
+  },
+  statusCell: {
+    width: 182,
+  },
+  statusPill: {
+    alignSelf: "flex-start",
+    backgroundColor: "#dbeafe",
+    borderRadius: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  statusPillHold: {
+    backgroundColor: "#d5f8ef",
+  },
+  statusPillRejected: {
+    backgroundColor: "#fee2e2",
+  },
+  statusText: {
+    color: "#0067ff",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  statusTextHold: {
+    color: "#00a979",
+  },
+  statusTextRejected: {
+    color: "#ff3b4f",
+  },
+  table: {
+    minWidth: 1110,
+  },
+  tableHeader: {
+    alignItems: "center",
+    flexDirection: "row",
+    height: 36,
+    paddingHorizontal: 12,
+    width: 1110,
+  },
+  tableHeaderText: {
+    color: "#7d7f98",
+    fontSize: 12,
+    fontWeight: "900",
+  },
+  topActions: {
+    alignItems: "center",
+    flexDirection: "row",
+    gap: 8,
+    minWidth: 0,
+  },
+  topBar: {
+    alignItems: "center",
+    backgroundColor: "#fff",
+    flexDirection: "row",
+    minHeight: 64,
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+  },
+  topLogo: {
+    height: 34,
+    resizeMode: "contain",
+    width: 142,
+  },
+  welcomeCopy: {
+    flex: 1,
+    gap: 8,
+  },
+  welcomePanel: {
+    alignItems: "flex-start",
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    flexDirection: "row",
+    gap: 18,
+    justifyContent: "space-between",
+    padding: 24,
+    width: "100%",
+  },
+  welcomePanelCompact: {
+    flexDirection: "column",
+    padding: 20,
+  },
+  welcomeText: {
+    color: "#777991",
+    fontSize: 15,
+    fontWeight: "600",
+    lineHeight: 22,
+  },
+  welcomeTitle: {
+    color: "#2b2b38",
+    fontSize: 32,
+    fontWeight: "900",
+    lineHeight: 38,
+  },
+  workspaceCard: {
+    backgroundColor: "#fff",
+    borderRadius: 14,
+    flex: 1,
+    minWidth: 180,
+    padding: 20,
+  },
+  workspaceCount: {
+    color: "#2b2b38",
+    fontSize: 36,
+    fontWeight: "900",
+  },
+  workspaceGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 18,
+    marginTop: 18,
+    width: "100%",
+  },
+  workspaceLabel: {
+    color: "#777991",
+    fontSize: 14,
+    fontWeight: "800",
+    marginTop: 4,
   },
 });
