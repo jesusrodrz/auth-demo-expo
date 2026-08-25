@@ -23,7 +23,7 @@ const DEFAULT_SCOPES = "openid profile email offline_access";
 const DEFAULT_WEB_REDIRECT_URI = "http://localhost:5173/";
 const REDIRECT_SCHEME = "authdemo";
 const REDIRECT_PATH = "callback";
-const USE_EPHEMERAL_AUTH_SESSION = true;
+const USE_EPHEMERAL_AUTH_SESSION = false;
 
 type StoredAuthState = {
   token: AuthSession.TokenResponseConfig;
